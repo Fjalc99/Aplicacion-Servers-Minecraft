@@ -608,6 +608,8 @@ async function renderSettings() {
         : '<span class="hint">Sin configurar: solo se busca en Modrinth y en la ficha de cada .jar.</span>'}</p>
     </div>
 
+    <div class="card" id="discordCard"><h3>Avisos en Discord</h3><p class="hint">Cargando…</p></div>
+
     <details class="card settings-alt">
       <summary><h3>Alternativa: abrir puertos en el router + DuckDNS</h3></summary>
       <p class="hint">Si prefieres no usar playit: reenvía en el router el puerto 25565 (y 25566–25599 para servidores de amigos) y usa DuckDNS para dar un nombre en vez de tu IP. Ojo: con este método tu IP sí se puede averiguar.</p>
@@ -636,6 +638,7 @@ async function renderSettings() {
   `;
 
   document.getElementById('settingsClose').addEventListener('click', closeSettings);
+  renderDiscordCard(servers);
 
   // ---- Túneles de playit
   const tunnelsSave = document.getElementById('tunnelsSave');
@@ -1965,6 +1968,7 @@ function renderMods(server) {
   if (modsUi.view === 'sync') return renderSyncView(server);
   if (modsUi.view === 'add') return renderAddModsView(server);
   if (modsUi.view === 'config') return renderConfigView(server);
+  if (modsUi.view === 'modpack') return renderModpackView(server);
   return renderServerModsView(server);
 }
 
@@ -1984,6 +1988,7 @@ async function renderServerModsView(server) {
         <button type="button" id="modsCheckUpdates" class="btn btn-ghost">Buscar actualizaciones</button>
         <button type="button" id="modsAdd" class="btn btn-ghost">Añadir mods</button>
         <button type="button" id="modsConfig" class="btn btn-ghost">Configurar mods</button>
+        <button type="button" id="modsPack" class="btn btn-ghost">Modpack para amigos</button>
         <button type="button" id="modsSync" class="btn btn-accent">Pasar mods con mi Minecraft</button>
       </div>
     </div>
@@ -2005,6 +2010,7 @@ async function renderServerModsView(server) {
   `;
   document.getElementById('modsAdd').addEventListener('click', () => { modsUi.view = 'add'; renderMods(server); });
   document.getElementById('modsConfig').addEventListener('click', () => { modsUi.view = 'config'; renderMods(server); });
+  document.getElementById('modsPack').addEventListener('click', () => { modsUi.view = 'modpack'; renderMods(server); });
   document.getElementById('modsSync').addEventListener('click', () => { modsUi.view = 'sync'; renderMods(server); });
   document.getElementById('modsCheckUpdates').addEventListener('click', () => checkServerModUpdates(server, { force: true }));
   syncJob(server.id);
@@ -2425,7 +2431,7 @@ async function renderSyncView(server) {
       <div class="mods-head-actions">
         <button type="button" class="btn btn-ghost" id="syncCopyAll">Copiar a mi Minecraft todo lo que falta</button>
         <button type="button" class="btn btn-ghost" id="syncToggleSame"></button>
-        <button type="button" class="btn btn-ghost" id="syncPackZip">ZIP para tus amigos</button>
+        <button type="button" class="btn btn-ghost" id="syncPackZip">Modpack para tus amigos</button>
       </div>
     </div>
     <div class="sync-grid sync-sides">
@@ -2450,7 +2456,7 @@ async function renderSyncView(server) {
   document.getElementById('modsBack').addEventListener('click', () => { modsUi.view = 'list'; renderMods(server); });
   document.getElementById('syncCopyAll').addEventListener('click', () => syncCopyAllMissing(server));
   document.getElementById('syncToggleSame').addEventListener('click', () => { syncUi.showSame = !syncUi.showSame; renderSyncRows(server); });
-  document.getElementById('syncPackZip').addEventListener('click', () => syncPackZip(server));
+  document.getElementById('syncPackZip').addEventListener('click', () => { modsUi.view = 'modpack'; renderMods(server); });
 
   const pick = document.getElementById('syncClientPick');
   if (!syncUi.instances) {
@@ -4553,7 +4559,7 @@ async function cfgSave(server) {
 // Pestaña "Cambios": historial automático de cada servidor
 // ---------------------------------------------------------------------------
 
-const changesUi = { serverId: null, entries: null, selected: new Set(), message: null, copied: null };
+const changesUi = { serverId: null, entries: null, selected: new Set(), message: null, copied: null, filter: 'all', clientDir: null, clientName: null };
 
 const CHANGE_GROUPS = [
   { type: 'modAdded', icon: '➕', label: 'Añadidos', cls: 'add' },
@@ -4578,7 +4584,9 @@ function changeItemHtml(it) {
     case 'gamerule': return `🌍 Regla del mundo: ${escapeHtml(it.label || it.key)} <span class="changes-ver">${escapeHtml(it.from)} → ${escapeHtml(it.to)}</span>`;
     case 'restore': return `♻️ Restaurado el ${it.kind === 'full' ? 'backup completo' : 'backup del mundo'} <code>${escapeHtml(it.file)}</code>`;
     case 'note': return `📝 ${escapeHtml(it.text)}`;
-    case 'baseline': return `📋 Empieza el historial: ${it.count} mods instalados. A partir de ahora se apunta todo lo que cambie.`;
+    case 'baseline': return `📋 Empieza el historial: ${it.count} ${it.count === 1 ? 'mod instalado' : 'mods instalados'}. A partir de ahora se apunta todo lo que cambie.`;
+    case 'clientBaseline': return `📋 Empieza a vigilar tu Minecraft${it.folder ? ` (<strong>${escapeHtml(it.folder)}</strong>)` : ''}: ${it.count} ${it.count === 1 ? 'mod' : 'mods'}. A partir de ahora se apunta lo que cambie en él.`;
+    case 'modpack': return `📦 Nuevo modpack para jugadores: versión ${escapeHtml(String(it.version))} (${it.mods} mods)`;
     default: return '';
   }
 }
@@ -4596,12 +4604,16 @@ function changeDate(ms) {
 function changeEntryHtml(e) {
   const groups = CHANGE_GROUPS.map((g) => ({ ...g, items: e.items.filter((it) => it.type === g.type) })).filter((g) => g.items.length);
   const others = e.items.filter((it) => !CHANGE_GROUPS.some((g) => g.type === it.type));
-  const source = e.source === 'detected'
+  const isClient = e.scope === 'client';
+  const where = isClient
+    ? '<span class="chip changes-chip-client">Tu Minecraft</span>'
+    : changesUi.clientDir || changesUi.clientName ? '<span class="chip changes-chip-server">Servidor</span>' : '';
+  const source = (isClient ? '' : e.source === 'detected'
     ? '<span class="chip changes-chip-warn" title="Se cambió la carpeta mods sin usar la app">Cambiado en la carpeta</span>'
-    : e.source === 'note' ? '<span class="chip">Nota</span>' : '';
+    : e.source === 'note' ? '<span class="chip">Nota</span>' : '') + where;
   const checked = changesUi.selected.has(e.id);
   return `
-    <article class="changes-entry${checked ? ' on' : ''}" data-entry="${escapeHtml(e.id)}">
+    <article class="changes-entry${checked ? ' on' : ''}${isClient ? ' client' : ''}" data-entry="${escapeHtml(e.id)}">
       <header class="changes-entry-head">
         <label class="changes-pick"><input type="checkbox" data-pick="${escapeHtml(e.id)}" ${checked ? 'checked' : ''} /> <span class="visually-hidden">Elegir para copiar</span></label>
         <div class="changes-when">
@@ -4635,11 +4647,17 @@ async function renderChanges(server) {
           <p class="hint" style="margin:0;">La app apunta sola lo que cambia en el servidor: mods añadidos, quitados o actualizados, versión de ${escapeHtml(LOADER_LABEL[server.loader] || 'Minecraft')}, configuración de mods, reglas del mundo y backups restaurados. Si tocas la carpeta <code>mods</code> a mano, también lo detecta.</p>
         </div>
         <div class="changes-actions">
-          <button type="button" class="btn btn-accent" id="changesCopy">Copiar para Discord</button>
+          <button type="button" class="btn btn-accent" id="changesSend" hidden>Enviar a Discord</button>
+          <button type="button" class="btn btn-ghost" id="changesCopy">Copiar texto</button>
         </div>
       </div>
       <p class="hint" id="changesCopyHint" style="margin:10px 0 0;"></p>
       <div id="changesMsg"></div>
+      <div class="changes-client" id="changesClientBox">
+        <label for="changesClient"><strong>Apuntar también los cambios de tu Minecraft:</strong></label>
+        <select id="changesClient"><option value="">Buscando…</option></select>
+      </div>
+      <div class="changes-filter" id="changesFilter" role="group" aria-label="Qué cambios ver"></div>
       <div class="changes-note" id="changesNoteBox">
         <label for="changesNote" class="visually-hidden">Añadir una nota</label>
         <input type="text" id="changesNote" maxlength="1000" placeholder="Añadir una nota (p. ej. «Nuevo modpack, descargadlo de nuevo»)" />
@@ -4649,6 +4667,15 @@ async function renderChanges(server) {
     <div id="changesList" class="changes-entries"><p class="hint">Leyendo el historial…</p></div>
   `;
   document.getElementById('changesCopy').addEventListener('click', () => copyChanges(server));
+  setupChangesClient(server);
+  const sendBtn = document.getElementById('changesSend');
+  window.api.getDiscord().then((d) => { if (d && d.configured) sendBtn.hidden = false; }).catch(() => {});
+  sendBtn.addEventListener('click', async () => {
+    sendBtn.disabled = true;
+    const res = await window.api.sendChangesToDiscord(server.id, [...changesUi.selected]);
+    sendBtn.disabled = false;
+    changesMessage(res.ok ? 'ok' : 'error', res.ok ? '✓ Enviado al canal de Discord.' : res.error);
+  });
   const noteInput = document.getElementById('changesNote');
   const addNote = async () => {
     const text = noteInput.value.trim();
@@ -4693,8 +4720,8 @@ function updateCopyHint() {
   if (!hint) return;
   const n = changesUi.selected.size;
   hint.textContent = n
-    ? `Se copiarán las ${n} entrada(s) marcadas.`
-    : 'Se copia la entrada más reciente. Marca varias con la casilla para copiarlas juntas.';
+    ? `Se enviarán o copiarán las ${n} entrada(s) marcadas.`
+    : 'Se envía o copia la entrada más reciente. Marca varias con la casilla para mandarlas juntas.';
 }
 
 async function loadChanges(server) {
@@ -4711,11 +4738,31 @@ async function loadChanges(server) {
     return;
   }
   changesUi.entries = res.entries;
+  changesUi.clientDir = res.clientDir || null;
+  changesUi.clientName = res.clientName || null;
   for (const id of [...changesUi.selected]) if (!res.entries.some((e) => e.id === id)) changesUi.selected.delete(id);
-  list.innerHTML = res.entries.length
-    ? res.entries.map(changeEntryHtml).join('')
-    : '<p class="hint">Todavía no hay cambios apuntados.</p>';
+  renderChangesList();
+  syncChangesClientSelect();
   updateCopyHint();
+}
+
+function renderChangesList() {
+  const list = document.getElementById('changesList');
+  if (!list || !changesUi.entries) return;
+  const hasClient = changesUi.entries.some((e) => e.scope === 'client');
+  const filterBox = document.getElementById('changesFilter');
+  if (filterBox) {
+    const opts = [['all', 'Todo'], ['server', 'Servidor'], ['client', 'Tu Minecraft']];
+    filterBox.innerHTML = hasClient
+      ? opts.map(([id, label]) => `<button type="button" class="chip-btn${changesUi.filter === id ? ' on' : ''}" aria-pressed="${changesUi.filter === id}" data-filter="${id}">${label}</button>`).join('')
+      : '';
+    filterBox.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { changesUi.filter = b.dataset.filter; renderChangesList(); }));
+  }
+  const filter = hasClient ? changesUi.filter : 'all';
+  const shown = changesUi.entries.filter((e) => filter === 'all' || (e.scope || 'server') === filter);
+  list.innerHTML = shown.length
+    ? shown.map(changeEntryHtml).join('')
+    : `<p class="hint">${changesUi.entries.length ? 'No hay cambios de este tipo.' : 'Todavía no hay cambios apuntados.'}</p>`;
 }
 
 async function copyChanges(server) {
@@ -4746,4 +4793,375 @@ async function copyChanges(server) {
   box.innerHTML = `
     <p class="cfg-msg ${copied ? 'ok' : 'info'}" style="margin-top:10px;">${copied ? '✓ Copiado. Pégalo en Discord.' : 'No se pudo copiar solo: selecciona el texto de abajo y cópialo.'}</p>
     <details ${copied ? '' : 'open'} class="changes-preview"><summary class="hint">Ver el texto</summary><textarea readonly rows="8" class="cfg-textarea" style="min-height:0;">${escapeHtml(res.text)}</textarea></details>`;
+}
+
+// ---------------------------------------------------------------------------
+// Mods > Modpack para tus amigos
+// ---------------------------------------------------------------------------
+
+const packUi = { serverId: null, folder: undefined, plan: null, checked: new Set(), format: 'curseforge', includeConfig: true, result: null, busy: false, error: null };
+
+const PACK_GROUPS = [
+  { id: 'needed', title: 'Del servidor (hacen falta para entrar)', open: false },
+  { id: 'clientOnly', title: 'Solo de cliente (de tu Minecraft)', open: true },
+  { id: 'optional', title: 'Opcionales en el cliente', open: true },
+  { id: 'notOnServer', title: 'Están en tu Minecraft pero no en el servidor', open: true },
+];
+
+function fmtMb(bytes) {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function renderModpackView(server) {
+  const el = document.getElementById('tab-mods');
+  if (packUi.serverId !== server.id) Object.assign(packUi, { serverId: server.id, folder: undefined, plan: null, checked: new Set(), result: null, error: null });
+  el.innerHTML = `
+    <div class="mods-head">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <button type="button" class="btn btn-ghost" id="packBack" aria-label="Volver a los mods del servidor">←</button>
+        <div>
+          <h2 class="mods-title">Modpack para tus amigos</h2>
+          <div class="hint">Lo que tiene que instalar cada jugador en su Minecraft para entrar: los mods del servidor que hacen falta (en la misma versión) y los de cliente que tú elijas.</div>
+        </div>
+      </div>
+    </div>
+    <div class="card pack-source">
+      <label for="packClient"><strong>Mods de cliente de</strong></label>
+      <select id="packClient"><option>Buscando tu Minecraft…</option></select>
+      <span class="hint" id="packLast"></span>
+    </div>
+    <div id="packBody"><p class="hint">Mirando los mods… (con muchos tarda un poco)</p></div>
+  `;
+  document.getElementById('packBack').addEventListener('click', () => { modsUi.view = 'list'; renderMods(server); });
+
+  if (!syncUi.instances) {
+    try {
+      const info = await window.api.getLocalWorldInfo(server.id);
+      syncUi.instances = info.ok ? info.instances : [];
+    } catch (error) {
+      syncUi.instances = [];
+    }
+  }
+  if (state.selectedId !== server.id || modsUi.view !== 'modpack') return;
+  const pick = document.getElementById('packClient');
+  const options = syncUi.instances.map((i) => ({ value: i.path, label: `${i.label}${i.mods ? ` · ${i.mods} mods` : ''}` }));
+  if (packUi.folder && !options.some((o) => o.value === packUi.folder)) options.unshift({ value: packUi.folder, label: packUi.folder });
+  if (packUi.folder === undefined) packUi.folder = options[0] ? options[0].value : '';
+  pick.innerHTML = options.map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('')
+    + '<option value="">Ninguno (solo los mods del servidor)</option>'
+    + (IS_WEB ? '' : '<option value="__otra">Otra carpeta…</option>');
+  pick.value = packUi.folder;
+  pick.addEventListener('change', async () => {
+    if (pick.value === '__otra') {
+      const folder = await window.api.pickModsFolder();
+      if (!folder) { pick.value = packUi.folder; return; }
+      packUi.folder = folder;
+      packUi.plan = null;
+      renderModpackView(server);
+      return;
+    }
+    packUi.folder = pick.value;
+    packUi.plan = null;
+    loadModpackPlan(server);
+  });
+  if (packUi.plan) renderModpackBody(server);
+  else loadModpackPlan(server);
+}
+
+async function loadModpackPlan(server) {
+  const body = document.getElementById('packBody');
+  body.innerHTML = '<p class="hint">Mirando los mods… (con muchos tarda un poco)</p>';
+  packUi.result = null;
+  let res;
+  try {
+    res = await window.api.planModpack(server.id, packUi.folder || null);
+  } catch (error) {
+    res = { ok: false, error: error.message };
+  }
+  if (state.selectedId !== server.id || modsUi.view !== 'modpack') return;
+  if (!res.ok) {
+    body.innerHTML = `<p class="error-text">${escapeHtml(res.error)}</p>`;
+    return;
+  }
+  packUi.plan = res;
+  packUi.checked = new Set(res.items.filter((i) => i.checked).map((i) => i.key));
+  packUi.includeConfig = res.hasConfig;
+  renderModpackBody(server);
+}
+
+function renderModpackBody(server) {
+  const body = document.getElementById('packBody');
+  const plan = packUi.plan;
+  if (!body || !plan) return;
+  const last = plan.lastPack;
+  const lastEl = document.getElementById('packLast');
+  if (lastEl) lastEl.textContent = last ? `Último modpack: versión ${last.version} (${new Date(last.at).toLocaleDateString('es-ES')})` : '';
+
+  const count = (g) => plan.items.filter((i) => i.group === g && packUi.checked.has(i.key)).length;
+  const total = plan.items.filter((i) => packUi.checked.has(i.key)).length;
+  const groupHtml = (g) => {
+    const items = plan.items.filter((i) => i.group === g.id);
+    if (!items.length) return '';
+    const all = items.every((i) => packUi.checked.has(i.key));
+    return `
+      <details class="pack-group" ${g.open || items.length <= 15 ? 'open' : ''}>
+        <summary>
+          <span class="pack-group-title">${escapeHtml(g.title)}</span>
+          <span class="chip">${count(g.id)} de ${items.length}</span>
+          <label class="pack-all"><input type="checkbox" data-pack-all="${g.id}" ${all ? 'checked' : ''} /> Todos</label>
+        </summary>
+        <ul class="pack-list">
+          ${items.map((i) => `
+            <li>
+              <label>
+                <input type="checkbox" data-pack="${escapeHtml(i.key)}" ${packUi.checked.has(i.key) ? 'checked' : ''} />
+                <span class="pack-name">${escapeHtml(i.name)}</span>
+                ${i.version ? `<span class="changes-ver">${escapeHtml(i.version)}</span>` : ''}
+                ${i.origin === 'client' ? '<span class="chip">de tu Minecraft</span>' : ''}
+              </label>
+              ${i.note ? `<span class="hint pack-note${g.id === 'notOnServer' ? ' warn' : ''}">${escapeHtml(i.note)}</span>` : ''}
+            </li>`).join('')}
+        </ul>
+      </details>`;
+  };
+  const r = packUi.result;
+  body.innerHTML = `
+    <div class="pack-layout">
+      <div class="pack-main">
+        ${plan.warnings.filter((w) => w !== 'curseforge-sin-clave').map((w) => `<p class="cfg-msg info">${escapeHtml(w)}</p>`).join('')}
+        ${PACK_GROUPS.map(groupHtml).join('')}
+        ${plan.excluded.length ? `
+          <details class="pack-group">
+            <summary><span class="pack-group-title">No van en el modpack</span><span class="chip">${plan.excluded.length}</span></summary>
+            <ul class="pack-list">${plan.excluded.map((x) => `<li><span class="pack-name">${escapeHtml(x.name)}</span> <span class="hint">${escapeHtml(x.reason)}</span></li>`).join('')}</ul>
+          </details>` : ''}
+      </div>
+      <aside class="pack-side card">
+        <h3 style="margin:0;">${total} mods en el modpack</h3>
+        <fieldset class="pack-format">
+          <legend class="hint">Formato</legend>
+          <label><input type="radio" name="packFormat" value="curseforge" ${packUi.format === 'curseforge' ? 'checked' : ''} /> <span><strong>Importable en CurseForge</strong><br><span class="hint">Pesa poco (cabe en Discord). Tu amigo lo abre con CurseForge → Importar y se descarga todo solo.</span></span></label>
+          <label><input type="radio" name="packFormat" value="mods" ${packUi.format === 'mods' ? 'checked' : ''} /> <span><strong>Solo los mods, para actualizar su modpack</strong><br><span class="hint">Para quien ya lo tiene: actualiza su perfil sin crear otro, así no pierde mundos ni waypoints. Lleva un ACTUALIZAR.bat que aparta sus mods viejos y pone estos. Pesa mucho (todos los .jar van dentro).</span></span></label>
+        </fieldset>
+        ${packUi.format === 'curseforge' && !plan.curseforge ? '<p class="cfg-msg info">No tienes puesta la clave de CurseForge (Ajustes): todos los mods irán dentro del zip y pesará mucho.</p>' : ''}
+        <label class="field-inline"><input type="checkbox" id="packConfig" ${packUi.includeConfig ? 'checked' : ''} ${plan.hasConfig ? '' : 'disabled'} /> Incluir la configuración de tu Minecraft${plan.hasConfig ? ` (${plan.configFiles} ${plan.configFiles === 1 ? 'archivo' : 'archivos'})` : ' (no hay)'}</label>
+        <button type="button" class="btn btn-accent btn-block" id="packBuild" ${packUi.busy || !total ? 'disabled' : ''}>${packUi.busy ? 'Creando…' : 'Crear modpack'}</button>
+        <div id="packResult">${r ? packResultHtml(r) : packUi.error ? `<p class="cfg-msg error">${escapeHtml(packUi.error)}</p>` : ''}</div>
+      </aside>
+    </div>`;
+
+  body.querySelectorAll('[data-pack]').forEach((cb) => cb.addEventListener('change', () => {
+    if (cb.checked) packUi.checked.add(cb.dataset.pack);
+    else packUi.checked.delete(cb.dataset.pack);
+    packUi.result = null;
+    renderModpackBody(server);
+  }));
+  body.querySelectorAll('[data-pack-all]').forEach((cb) => {
+    cb.addEventListener('click', (e) => e.stopPropagation());
+    cb.addEventListener('change', () => {
+      for (const i of plan.items.filter((x) => x.group === cb.dataset.packAll)) {
+        if (cb.checked) packUi.checked.add(i.key);
+        else packUi.checked.delete(i.key);
+      }
+      packUi.result = null;
+      renderModpackBody(server);
+    });
+  });
+  body.querySelectorAll('input[name="packFormat"]').forEach((rb) => rb.addEventListener('change', () => { packUi.format = rb.value; packUi.result = null; renderModpackBody(server); }));
+  const cfg = document.getElementById('packConfig');
+  if (cfg) cfg.addEventListener('change', () => { packUi.includeConfig = cfg.checked; packUi.result = null; });
+  document.getElementById('packBuild').addEventListener('click', () => buildModpackUi(server));
+  bindPackResult(server);
+}
+
+function packResultHtml(r) {
+  const how = r.format === 'curseforge'
+    ? (r.inZip
+      ? `${r.inManifest} ${r.inManifest === 1 ? 'se descarga' : 'se descargan'} de CurseForge y ${r.inZip} ${r.inZip === 1 ? 'va' : 'van'} dentro del zip`
+      : 'todos se descargan de CurseForge')
+    : 'todos van dentro del zip';
+  return `
+    <p class="cfg-msg ok">✓ ${r.sameAsBefore ? 'No ha cambiado nada: es el mismo' : 'Creado el'} modpack versión ${r.version}. ${r.mods} mods (${how})${r.configFiles ? ` y ${r.configFiles} ${r.configFiles === 1 ? 'archivo' : 'archivos'} de configuración` : ''}. Pesa ${fmtMb(r.size)}.</p>
+    <div class="pack-result-actions">
+      <button type="button" class="btn btn-accent" id="packSave">${IS_WEB ? 'Descargar' : 'Guardar en…'}</button>
+      ${IS_WEB ? '' : '<button type="button" class="btn btn-ghost" id="packFolder">Abrir carpeta</button>'}
+    </div>
+    <p class="hint" style="margin:8px 0 0;">${r.format === 'curseforge'
+      ? 'Pásaselo a tus amigos (por Discord, por ejemplo). Dentro va un LEEME con los pasos para importarlo.'
+      : 'Si pesa más de 25 MB no cabe en Discord: súbelo a Drive o similar. Tus amigos lo descomprimen en la carpeta de su perfil y abren ACTUALIZAR.bat (dentro va un LEEME con los pasos).'}</p>`;
+}
+
+function bindPackResult(server) {
+  const r = packUi.result;
+  if (!r) return;
+  const save = document.getElementById('packSave');
+  if (save) save.addEventListener('click', async () => {
+    const res = await window.api.saveModpack(server.id, r.fileName);
+    if (res && !res.ok && !res.canceled) alert(`Error: ${res.error}`);
+  });
+  const folder = document.getElementById('packFolder');
+  if (folder) folder.addEventListener('click', () => window.api.showModpackInFolder(server.id, r.fileName));
+}
+
+async function buildModpackUi(server) {
+  if (packUi.busy) return;
+  const files = packUi.plan.items.filter((i) => packUi.checked.has(i.key)).map((i) => i.file);
+  packUi.busy = true;
+  packUi.error = null;
+  renderModpackBody(server);
+  let res;
+  try {
+    res = await window.api.buildModpack(server.id, { files, clientDir: packUi.plan.clientDir, includeConfig: packUi.includeConfig && packUi.plan.hasConfig, format: packUi.format });
+  } catch (error) {
+    res = { ok: false, error: error.message };
+  }
+  packUi.busy = false;
+  if (res.ok) {
+    packUi.result = res;
+    packUi.plan.lastPack = { version: res.version, fileName: res.fileName, at: Date.now(), size: res.size };
+  } else {
+    packUi.error = res.error;
+  }
+  if (state.selectedId === server.id && modsUi.view === 'modpack') renderModpackBody(server);
+}
+
+
+// ---------------------------------------------------------------------------
+// Ajustes > Avisos en Discord
+// ---------------------------------------------------------------------------
+
+const DISCORD_EVENTS = [
+  ['start', 'Servidor encendido', 'Con la dirección para entrar y la versión.'],
+  ['players', 'Jugadores que entran y salen', 'Y cuánto tiempo han jugado.'],
+  ['crash', 'El servidor se ha caído', 'Con el motivo explicado y si se reinicia solo.'],
+  ['stop', 'Servidor apagado', 'También cuando se apaga solo por inactividad.'],
+  ['changes', 'Cambios', 'Lo que ha cambiado en el servidor y, si en la pestaña Cambios vigilas tu Minecraft, lo que tienen que hacer tus amigos en el suyo ("Instalad…", "Quitad…"). Se mandan al encender (solo lo nuevo) o con el botón de la pestaña Cambios.'],
+  ['backup', 'Copias de seguridad automáticas', 'Cada vez que se hace una.'],
+];
+
+async function renderDiscordCard(servers) {
+  const card = document.getElementById('discordCard');
+  if (!card) return;
+  let info;
+  try {
+    info = await window.api.getDiscord();
+  } catch (error) {
+    card.innerHTML = `<h3>Avisos en Discord</h3><p class="error-text">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  const serverIds = info.servers;
+  card.innerHTML = `
+    <h3>Avisos en Discord</h3>
+    <p class="hint" style="margin-top:0;">La app escribe sola en un canal de tu Discord cuando pasa algo en el servidor. En Discord: <strong>Ajustes del servidor → Integraciones → Webhooks → Nuevo webhook</strong>, elige el canal y pulsa <strong>Copiar URL de webhook</strong>. Pégala aquí: se guarda solo en este PC y no se vuelve a mostrar. Los avisos salen mientras la app esté abierta.</p>
+    <div class="settings-actions">
+      <input type="password" id="discordUrl" aria-label="URL del webhook de Discord" autocomplete="off" placeholder="${info.configured ? 'Webhook guardado; pega otro para cambiarlo' : 'https://discord.com/api/webhooks/…'}" />
+      <button id="discordSave" type="button" class="btn btn-ghost">Guardar y comprobar</button>
+      ${info.configured ? '<button id="discordTest" type="button" class="btn btn-ghost">Mandar prueba</button><button id="discordRemove" type="button" class="btn btn-ghost">Quitar</button>' : ''}
+    </div>
+    <p id="discordStatus" class="settings-line">${info.configured
+      ? (info.lastError ? `<span class="settings-status bad">✕ Último aviso fallido: ${escapeHtml(info.lastError)}</span>` : '<span class="settings-status good">✓ Avisos activados.</span>')
+      : '<span class="hint">Sin configurar.</span>'}</p>
+    <fieldset class="discord-events" ${info.configured ? '' : 'disabled'}>
+      <legend class="hint">Qué avisar</legend>
+      ${DISCORD_EVENTS.map(([key, label, help]) => `
+        <label class="discord-event"><input type="checkbox" data-discord-event="${key}" ${info.events[key] ? 'checked' : ''} />
+          <span><strong>${escapeHtml(label)}</strong><br><span class="hint">${escapeHtml(help)}</span></span></label>`).join('')}
+      <label class="discord-event"><input type="checkbox" id="discordShowAddress" ${info.showAddress ? 'checked' : ''} />
+        <span><strong>Poner la dirección del servidor</strong><br><span class="hint">En el aviso de encendido. Desmárcalo si la dirección es tu IP y no quieres que se vea en el canal.</span></span></label>
+    </fieldset>
+    ${servers.length > 1 ? `
+    <fieldset class="discord-events" ${info.configured ? '' : 'disabled'}>
+      <legend class="hint">De qué servidores</legend>
+      ${servers.map((srv) => `<label class="field-inline"><input type="checkbox" data-discord-server="${escapeHtml(srv.id)}" ${!serverIds || serverIds.includes(srv.id) ? 'checked' : ''} /> ${escapeHtml(srv.name)}</label>`).join('')}
+    </fieldset>` : ''}
+  `;
+
+  const status = document.getElementById('discordStatus');
+  const say = (ok, text) => { status.innerHTML = `<span class="settings-status ${ok ? 'good' : 'bad'}">${ok ? '✓' : '✕'} ${escapeHtml(text)}</span>`; };
+  const collect = () => {
+    const events = {};
+    card.querySelectorAll('[data-discord-event]').forEach((cb) => { events[cb.dataset.discordEvent] = cb.checked; });
+    const boxes = [...card.querySelectorAll('[data-discord-server]')];
+    const chosen = boxes.filter((cb) => cb.checked).map((cb) => cb.dataset.discordServer);
+    const showAddress = document.getElementById('discordShowAddress').checked;
+    return { events, servers: boxes.length && chosen.length < boxes.length ? chosen : null, showAddress };
+  };
+
+  document.getElementById('discordSave').addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    const url = document.getElementById('discordUrl').value.trim();
+    btn.disabled = true;
+    status.innerHTML = '<span class="hint">Comprobando con Discord…</span>';
+    const res = await window.api.setDiscord({ webhookUrl: url, ...collect() });
+    btn.disabled = false;
+    if (!res.ok) return say(false, res.error);
+    renderDiscordCard(servers);
+  });
+  const save = async () => {
+    if (!info.configured) return;
+    const res = await window.api.setDiscord(collect());
+    if (!res.ok) say(false, res.error);
+    else say(true, 'Guardado.');
+  };
+  card.querySelectorAll('[data-discord-event], [data-discord-server], #discordShowAddress').forEach((cb) => cb.addEventListener('change', save));
+  const testBtn = document.getElementById('discordTest');
+  if (testBtn) testBtn.addEventListener('click', async () => {
+    testBtn.disabled = true;
+    status.innerHTML = '<span class="hint">Mandando…</span>';
+    const res = await window.api.testDiscord();
+    testBtn.disabled = false;
+    if (res.ok) say(true, 'Mensaje de prueba enviado: mira el canal.');
+    else say(false, res.error);
+  });
+  const rm = document.getElementById('discordRemove');
+  if (rm) rm.addEventListener('click', async () => {
+    if (!confirm('¿Quitar los avisos de Discord? (El webhook sigue existiendo en Discord; bórralo allí si ya no lo quieres.)')) return;
+    await window.api.removeDiscord();
+    renderDiscordCard(servers);
+  });
+}
+
+
+/** Selector de "tu Minecraft" en la pestaña Cambios (qué instancia del cliente se vigila). */
+async function setupChangesClient(server) {
+  const pick = document.getElementById('changesClient');
+  if (!pick) return;
+  if (!syncUi.instances) {
+    try {
+      const info = await window.api.getLocalWorldInfo(server.id);
+      syncUi.instances = info.ok ? info.instances : [];
+    } catch (error) {
+      syncUi.instances = [];
+    }
+  }
+  syncChangesClientSelect();
+  pick.addEventListener('change', async () => {
+    let dir = pick.value;
+    if (dir === '__otra') {
+      dir = await window.api.pickModsFolder();
+      if (!dir) { syncChangesClientSelect(); return; }
+    }
+    const res = await window.api.setChangesClientDir(server.id, dir || null);
+    if (!res.ok) {
+      changesMessage('error', res.error);
+      syncChangesClientSelect();
+      return;
+    }
+    changesMessage('ok', dir ? '✓ A partir de ahora se apuntan también los cambios de tu Minecraft.' : 'Ya no se vigila tu Minecraft.');
+    await loadChanges(server);
+  });
+}
+
+function syncChangesClientSelect() {
+  const pick = document.getElementById('changesClient');
+  if (!pick || !syncUi.instances) return;
+  const sep = (p) => (p.includes('\\') ? '\\' : '/');
+  const options = syncUi.instances.map((i) => ({ value: i.path, modsDir: `${i.path}${sep(i.path)}mods`, label: i.label }));
+  const current = changesUi.clientDir;
+  const known = current && options.find((o) => o.modsDir.toLowerCase() === current.toLowerCase() || o.value.toLowerCase() === current.toLowerCase());
+  const extra = current && !known ? [{ value: current, label: current }] : [];
+  pick.innerHTML = '<option value="">No, solo el servidor</option>'
+    + [...extra, ...options].map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('')
+    + (IS_WEB ? '' : '<option value="__otra">Otra carpeta…</option>');
+  pick.value = known ? known.value : current || '';
 }

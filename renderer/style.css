@@ -1072,3 +1072,44 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .changes-entry code { font-family: var(--mono); font-size: 12px; }
 .changes-preview { margin-top: 8px; }
 .changes-preview textarea { margin-top: 6px; }
+
+/* ---------- Modpack para amigos ---------- */
+.pack-source { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pack-source select { min-width: 0; max-width: 100%; flex: 0 1 360px; }
+.pack-layout { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; margin-top: 14px; }
+.pack-main { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.pack-side { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; }
+.pack-group { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.pack-group > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; flex-wrap: wrap; }
+.pack-group-title { font-weight: 600; }
+.pack-all { margin-left: auto; font-size: 12.5px; display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.pack-list { list-style: none; margin: 0; padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow-y: auto; }
+.pack-list li { padding: 4px 0; border-top: 1px solid #262a33; }
+.pack-list label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; }
+.pack-list input { accent-color: var(--accent); }
+.pack-name { overflow-wrap: anywhere; }
+.pack-note { display: block; margin-left: 24px; font-size: 12px; }
+.pack-note.warn { color: var(--accent-strong); }
+.pack-format { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.pack-format label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; line-height: 1.4; }
+.pack-format input { margin-top: 3px; accent-color: var(--accent); }
+.pack-result-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 760px) { .pack-side { position: static; } }
+
+/* ---------- Avisos en Discord ---------- */
+.discord-events { border: 0; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.discord-events[disabled] { opacity: .55; }
+.discord-event { display: flex; gap: 8px; align-items: flex-start; line-height: 1.4; cursor: pointer; }
+.discord-event input, .discord-events input[type=checkbox] { margin-top: 3px; accent-color: var(--accent); }
+#discordUrl { flex: 1 1 320px; min-width: 0; }
+
+/* ---------- Cambios: servidor y tu Minecraft ---------- */
+.changes-client { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; font-size: 13.5px; }
+.changes-client select { min-width: 0; max-width: 100%; flex: 0 1 320px; }
+.changes-filter { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.changes-filter:empty { display: none; }
+.chip-btn { font: inherit; font-size: 12.5px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: transparent; color: var(--text-muted); cursor: pointer; }
+.chip-btn.on { background: var(--accent-soft); color: var(--accent-strong); border-color: rgba(232, 150, 63, .45); }
+.changes-chip-client { background: rgba(91, 141, 239, .14); color: #a9c3f5; }
+.changes-chip-server { background: var(--surface-2); color: var(--text-muted); }
+.changes-entry.client { border-left: 3px solid rgba(91, 141, 239, .6); }

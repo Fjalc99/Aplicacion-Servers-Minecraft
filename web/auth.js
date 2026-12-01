@@ -39,6 +39,8 @@ const FRIEND_CHANNELS = new Set([
   'servers:jobStatus',
   'changelog:list',
   'changelog:discordText',
+  'modpack:last',
+  'modpack:save',
   'servers:readPlayerList',
   'servers:start',
   'servers:stop',

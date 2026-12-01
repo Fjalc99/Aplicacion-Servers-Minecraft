@@ -176,6 +176,35 @@ Tienes dos formas de llevar los mods al servidor:
   progreso y tiempo restante estimado, igual que los backups): eliges dónde
   guardarlo y luego lo descomprimes tú mismo dentro de `mods/`.
 
+### Avisos en Discord
+
+En **Ajustes → Avisos en Discord** puedes pegar la URL de un webhook de Discord (en tu servidor de Discord: Ajustes del servidor → Integraciones → Webhooks → Nuevo webhook → elige el canal → Copiar URL de webhook). La app escribe sola en ese canal:
+
+- **Servidor encendido**, con la dirección para entrar (se puede ocultar si es tu IP), la versión y los huecos.
+- **Jugadores que entran y salen**, y cuánto tiempo han jugado.
+- **El servidor se ha caído**, con el motivo explicado y si se reinicia solo.
+- **Servidor apagado**, también cuando se apaga solo por inactividad.
+- **Cambios en el servidor** (los de la pestaña Cambios: mods, versión, configuración, reglas, modpack nuevo). Se mandan al encender, solo lo nuevo desde el último aviso; la primera vez no se manda el historial viejo. En la pestaña Cambios también hay un botón **Enviar a Discord**.
+- **Copias de seguridad automáticas** (desactivado por defecto).
+
+Cada aviso se activa por separado y, si tienes varios servidores, eliges de cuáles. La URL se guarda en `settings.json` de este PC (no se sube a GitHub) y no se vuelve a mostrar; los mensajes no pueden mencionar a nadie (@everyone incluido). Los avisos salen mientras la app esté abierta, porque es ella quien los manda.
+
+### Modpack para tus amigos
+
+En **Mods → Modpack para amigos** la app prepara lo que tiene que instalar cada jugador en su Minecraft para poder entrar:
+
+- **Los mods del servidor que también necesita el cliente**, en la misma versión que el servidor. Los que son solo de servidor (spark, Chunky…) se quedan fuera.
+- **Los mods solo de cliente que elijas de tu instancia** (minimapa, JEI, Embeddium/Sodium…). Arriba eliges tu Minecraft (la app busca las instancias de CurseForge, Modrinth, Prism y .minecraft) o "Ninguno" para llevar solo lo del servidor.
+- Los dudosos salen sin marcar: los opcionales en el cliente y los que tienes en tu Minecraft pero no están en el servidor (si son "de los dos lados", el servidor no os dejaría entrar).
+- Opcional: la carpeta `config` de tu instancia.
+
+Formatos:
+
+- **Importable en CurseForge** (recomendado): un zip con `manifest.json` que tu amigo abre con CurseForge → Importar. Los mods que están en CurseForge van como referencia y se descargan solos, así que el zip pesa muy poco y cabe en Discord; los que no están en CurseForge van dentro. Necesita la clave de CurseForge (Ajustes); sin ella todo va dentro.
+- **Solo los mods, para actualizar su modpack**: para quien ya tiene el modpack y no quiere crear un perfil nuevo (perdería de vista sus mundos, waypoints y ajustes, que se quedan en el perfil viejo). Lleva todos los `.jar` en `nuevos-mods/` y un `ACTUALIZAR.bat`: tu amigo descomprime el zip en la carpeta de su perfil (CurseForge → perfil → ⋯ → Abrir carpeta) y lo abre. El `.bat` aparta sus mods viejos a `mods-viejos-<fecha>` (no borra nada) y pone los nuevos; no toca mundos, waypoints, ajustes ni teclas. Pesa mucho (normalmente más de lo que deja Discord), así que mejor por Drive o similar.
+
+Cada modpack lleva un `LEEME.txt` con los pasos y un número de versión, que solo sube si cambia el contenido. Se guardan los 5 últimos en la carpeta de datos de la app (`modpacks/<id>/`) y cada modpack nuevo se apunta en la pestaña **Cambios**. Desde la web, los amigos pueden descargar el último.
+
 ### Configurar mods y reglas del mundo
 
 En la pestaña **Mods → Configurar mods** tienes la configuración de cada mod como un formulario (interruptores, barras, botones para elegir) en vez de editar los `.toml` a mano:
@@ -198,7 +227,9 @@ Cada servidor tiene una pestaña **Cambios** con un historial que la app apunta 
 
 Si cambias la carpeta `mods` a mano, sin la app, también lo detecta: compara la carpeta con la última vez que la miró (al abrir la pestaña, al arrancar el servidor o antes de cada operación) y lo marca como **"Cambiado en la carpeta"**. Los cambios seguidos (en menos de 30 minutos) se juntan en una sola entrada.
 
-El botón **Copiar para Discord** copia la entrada más reciente (o las que marques) ya con formato para pegar en un canal. Los amigos con acceso al servidor ven el historial desde la web; en los servidores compartidos no pueden añadir notas ni borrar entradas.
+**Cambios de tu Minecraft (el cliente).** Arriba en la pestaña Cambios puedes elegir tu instancia de Minecraft ("Apuntar también los cambios de tu Minecraft"). Desde entonces la app apunta también los mods que añades, quitas o actualizas en ella, en entradas marcadas como **Tu Minecraft** (las del servidor van como **Servidor**, y hay un filtro para ver unas u otras). Si creas un modpack con una instancia, se empieza a vigilar esa automáticamente. En Discord, esos cambios salen como instrucciones para tus amigos: "Instalad X", "Actualizad X a 1.2", "Quitad X".
+
+Los botones **Enviar a Discord** (si tienes configurados los avisos) y **Copiar texto** mandan o copian la entrada más reciente (o las que marques) ya con formato para Discord. Los amigos con acceso al servidor ven el historial desde la web; en los servidores compartidos no pueden añadir notas ni borrar entradas.
 
 El historial se guarda en la carpeta de datos de la app (`cambios/<id>.json`), no en la del servidor, así que restaurar un backup no lo borra.
 

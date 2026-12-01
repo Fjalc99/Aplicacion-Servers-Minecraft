@@ -45,6 +45,14 @@ async function mapLimit(items, limit, fn) {
  * autor lo indica, que es solo de cliente. Se usa para los mods que no están
  * en Modrinth ni en CurseForge. Devuelve null si no se puede leer.
  */
+/** Valor de "clave = \"texto\"" (o con comillas simples) en un .toml; [todo, texto] o null. */
+function quoted(text, key) {
+  const m = new RegExp(`^\\s*${key}\\s*=\\s*(?:"((?:[^"\\\\\\r\\n]|\\\\.)*)"|'([^'\\r\\n]*)')`, 'm').exec(text);
+  if (!m) return null;
+  const value = m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2];
+  return value ? [m[0], value] : null;
+}
+
 function readJarMetadata(file) {
   try {
     for (const entry of ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']) {
@@ -54,10 +62,11 @@ function readJarMetadata(file) {
       // Solo cuenta lo que hay dentro del bloque [[mods]]: los bloques
       // [[dependencies.x]] también tienen modId (el de la dependencia, no el suyo).
       const block = modsBlock(text);
-      const idMatch = block.match(/^\s*modId\s*=\s*["']([^"'\r\n]+)["']/m);
-      const nameMatch = block.match(/^\s*displayName\s*=\s*["']([^"'\r\n]+)["']/m);
+      // El texto va entre las MISMAS comillas: "Farmer's Delight" lleva un apóstrofo dentro.
+      const idMatch = quoted(block, 'modId');
+      const nameMatch = quoted(block, 'displayName');
       const testMatch = text.match(/^\s*displayTest\s*=\s*["']([A-Z_]+)["']/m);
-      const versionMatch = block.match(/^\s*version\s*=\s*["']([^"'\r\n]+)["']/m);
+      const versionMatch = quoted(block, 'version');
       const name = nameMatch && !nameMatch[1].includes('${') ? nameMatch[1].trim() : null;
       // IGNORE_SERVER_VERSION = "este mod no necesita estar en el servidor" (mods de cliente).
       const side = testMatch && testMatch[1] === 'IGNORE_SERVER_VERSION' ? 'client-only' : null;

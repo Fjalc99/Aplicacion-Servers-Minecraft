@@ -22,6 +22,8 @@ const modUpdater = require('./modUpdater');
 const serverMods = require('./serverMods');
 const modConfig = require('./modConfig');
 const changelog = require('./changelog');
+const modpack = require('./modpack');
+const discord = require('./discord');
 
 /** Primera IPv4 de la red local (la que usan los que están en tu misma WiFi). */
 function lanIpv4() {
@@ -67,6 +69,9 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
   // ---------------------------------------------------------------------------
   // serverId -> { timer, at }: cuenta atrás en marcha para apagar un servidor vacío
   const idleStops = new Map();
+  // Para los avisos de Discord: quién está dentro y desde cuándo, y si se apagó por inactividad.
+  const playersSince = new Map(); // serverId -> Map(nombre -> ms)
+  const idleStopped = new Map(); // serverId -> minutos
   // serverId -> { regla: valor } cambiadas con el servidor encendido (aún no están en level.dat)
   const liveGameRules = new Map();
 
@@ -98,6 +103,7 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
       const now = javaProcess.getStatus(serverId);
       if (now.state !== 'online' || now.players.length > 0) return;
       send(`servers:log:${serverId}`, `\n[Apagado automático: nadie se ha conectado en ${config.minutes} min]\n`);
+      idleStopped.set(serverId, config.minutes);
       notify('Servidor apagado por inactividad', `"${server.name}" se ha apagado porque no había nadie jugando.`, serverId);
       javaProcess.stopServer(serverId, { force: false });
     }, delay);
@@ -266,10 +272,11 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
 
     const interval = setInterval(async () => {
       try {
-        await runBackupJob(server.id, 'backup', () =>
+        const made = await runBackupJob(server.id, 'backup', () =>
           withSavesPaused(server, () => backupManager.createBackup(store.getServer(server.id) || server))
         );
         send(`servers:log:${server.id}`, '\n[Backup automático realizado]\n');
+        discord.backupDone(server, { size: made && made.size, kind: 'world' });
       } catch (err) {
         send(`servers:log:${server.id}`, `\n[Backup automático fallido: ${err.message}]\n`);
       }
@@ -284,6 +291,69 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
    * se cae solo. Se usa tanto desde "Iniciar" como desde el propio reinicio
    * automático (que no viene de un clic del usuario).
    */
+  // ---------------------------------------------------------------------------
+  // Avisos de Discord
+  // ---------------------------------------------------------------------------
+  function joinAddressOf(server) {
+    if (server.joinAddress) return server.joinAddress;
+    const host = settings.getPublicAddress();
+    if (!host) return null;
+    const port = Number(server.properties && server.properties['server-port']) || 25565;
+    return port === 25565 ? host : `${host}:${port}`;
+  }
+
+  function maxPlayersOf(server) {
+    return Number(server.properties && server.properties['max-players']) || null;
+  }
+
+  /** Líneas de los cambios que aún no se han avisado (de la más vieja a la más nueva). */
+  function pendingChanges(server, entryIds) {
+    let entries = changelog.list(server).slice().reverse();
+    if (entryIds) entries = entries.filter((e) => entryIds.includes(e.id));
+    else {
+      const since = discord.getAnnouncedAt(server.id);
+      if (since === null) {
+        discord.setAnnouncedAt(server.id, Date.now()); // la primera vez no se manda el historial viejo
+        return { serverLines: [], clientLines: [], modsChanged: false, empty: true };
+      }
+      entries = entries.filter((e) => e.endAt > since);
+    }
+    const split = changelog.splitLines(entries);
+    return { ...split, empty: !split.serverLines.length && !split.clientLines.length };
+  }
+
+  function announceStart(server) {
+    try {
+      if (discord.wants(server, 'changes')) {
+        const pending = pendingChanges(server);
+        if (!pending.empty) {
+          discord.changes(server, pending);
+          discord.setAnnouncedAt(server.id, Date.now());
+        }
+      }
+      discord.started(server, { address: joinAddressOf(server), maxPlayers: maxPlayersOf(server) });
+    } catch (err) { /* los avisos nunca paran el servidor */ }
+  }
+
+  function announcePlayers(server, players) {
+    const since = playersSince.get(server.id) || new Map();
+    playersSince.set(server.id, since);
+    const now = Date.now();
+    const max = maxPlayersOf(server);
+    for (const name of players) {
+      if (!since.has(name)) {
+        since.set(name, now);
+        discord.playerJoined(server, name, players.length, max);
+      }
+    }
+    for (const [name, at] of [...since]) {
+      if (!players.includes(name)) {
+        since.delete(name);
+        discord.playerLeft(server, name, Math.round((now - at) / 60000));
+      }
+    }
+  }
+
   function launchServer(server) {
     const job = backupJobs.get(server.id);
     if (job === 'restore' || job === 'update') {
@@ -293,6 +363,8 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
           : 'Se está restaurando un backup de este servidor; espera a que termine para encenderlo.'
       );
     }
+    playersSince.set(server.id, new Map());
+    idleStopped.delete(server.id);
     javaProcess.startServer(server, {
       onLog: (line) => {
         send(`servers:log:${server.id}`, line);
@@ -302,10 +374,12 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
       onReady: () => {
         notify('Servidor iniciado', `"${server.name}" ya está listo para jugar.`, server.id);
         evaluateIdleStop(server.id);
+        announceStart(store.getServer(server.id) || server);
       },
       onPlayersChange: (players) => {
         send(`servers:players:${server.id}`, players);
         evaluateIdleStop(server.id);
+        announcePlayers(store.getServer(server.id) || server, players);
       },
       onExit: async ({ code, crashed, recentLogText }) => {
         cancelIdleStop(server.id);
@@ -315,6 +389,13 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
 
         const diagnosis = crashed ? crashDiagnostics.diagnose(recentLogText) : null;
         send(`servers:exit:${server.id}`, { code, crashed, diagnosis });
+        playersSince.delete(server.id);
+        {
+          const now = store.getServer(server.id) || server;
+          if (crashed) discord.crashed(now, { diagnosis, restarting: Boolean(now.autoRestart) });
+          else discord.stopped(now, { idleMinutes: idleStopped.get(server.id) || null });
+          idleStopped.delete(server.id);
+        }
 
         if (!crashed) {
           // Parada intencionada: si está configurado, backup justo después de que
@@ -322,8 +403,9 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
           const current = store.getServer(server.id);
           if (current && current.autoBackup && current.autoBackup.onStop) {
             try {
-              await runBackupJob(server.id, 'backup', () => backupManager.createBackup(current));
+              const made = await runBackupJob(server.id, 'backup', () => backupManager.createBackup(current));
               send(`servers:log:${server.id}`, '\n[Backup automático tras detener el servidor]\n');
+              discord.backupDone(current, { size: made && made.size, kind: 'world' });
             } catch (err) {
               send(`servers:log:${server.id}`, `\n[No se pudo hacer el backup automático: ${err.message}]\n`);
             }
@@ -957,11 +1039,89 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
       }
     },
 
-    // ---------- Historial de cambios ----------
-    'changelog:list': (serverId) => {
+    // ---------- Modpack para amigos ----------
+    'modpack:plan': async ({ serverId, clientDir }) => {
       try {
         const server = requireServer(serverId);
-        return { ok: true, entries: changelog.list(server) };
+        return { ok: true, ...(await modpack.planModpack(server, { clientDir: clientDir || null })) };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
+    'modpack:build': async ({ serverId, files, clientDir, includeConfig, format }, ctx) => {
+      try {
+        const server = requireServer(serverId);
+        const result = await modpack.buildModpack(server, {
+          files,
+          clientDir: clientDir || null,
+          includeConfig: Boolean(includeConfig),
+          format: format || 'curseforge',
+          author: byOf(ctx) || '',
+        });
+        if (!result.sameAsBefore) logItems(server, [{ type: 'modpack', version: result.version, fileName: result.fileName, mods: result.mods }], ctx);
+        // Si aún no se vigila ningún Minecraft del admin, se empieza por el que ha usado para el modpack.
+        if (clientDir && !changelog.getClientDir(server)) {
+          try {
+            changelog.setClientDir(server, clientDir);
+          } catch (err) { /* no pasa nada */ }
+        }
+        return { ok: true, ...result };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
+    'modpack:last': (serverId) => {
+      try {
+        return { ok: true, last: modpack.lastPack(requireServer(serverId)) };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
+    // ---------- Avisos en Discord (la URL del webhook nunca sale de aquí) ----------
+    'app:getDiscord': () => discord.publicInfo(),
+    'app:setDiscord': async (opts) => {
+      try {
+        return { ok: true, ...(await discord.setConfig(opts || {})) };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+    'app:removeDiscord': () => ({ ok: true, ...discord.remove() }),
+    'app:testDiscord': async () => {
+      try {
+        await discord.test();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+    'changelog:sendDiscord': async ({ serverId, entryIds }) => {
+      try {
+        const server = requireServer(serverId);
+        const ids = Array.isArray(entryIds) && entryIds.length ? entryIds : [changelog.list(server)[0]].filter(Boolean).map((e) => e.id);
+        const pending = pendingChanges(server, ids);
+        if (pending.empty) throw new Error('No hay cambios que mandar.');
+        const sent = await discord.changes(server, pending, { force: true });
+        if (!sent) throw new Error(discord.publicInfo().lastError || 'Configura antes los avisos de Discord en Ajustes.');
+        discord.setAnnouncedAt(server.id, Date.now());
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
+    // ---------- Historial de cambios ----------
+    'changelog:list': (serverId, ctx) => {
+      try {
+        const server = requireServer(serverId);
+        const entries = changelog.list(server);
+        const isAdmin = !ctx || !ctx.user || ctx.user.role === 'admin';
+        const clientDir = changelog.getClientDir(server);
+        // La ruta del PC solo se enseña al admin; a los amigos, solo el nombre de la instancia.
+        return { ok: true, entries, clientDir: isAdmin ? clientDir : null, clientName: clientDir ? path.basename(path.dirname(clientDir)) : null };
       } catch (err) {
         return { ok: false, error: err.message };
       }
@@ -973,6 +1133,15 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
         const all = changelog.list(server, { detect: false });
         const wanted = Array.isArray(entryIds) && entryIds.length ? all.filter((e) => entryIds.includes(e.id)) : all.slice(0, 1);
         return { ok: true, text: changelog.discordText(server.name, wanted) };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
+    'changelog:setClientDir': ({ serverId, dir }) => {
+      try {
+        const server = requireServer(serverId);
+        return { ok: true, clientDir: changelog.setClientDir(server, dir || null) };
       } catch (err) {
         return { ok: false, error: err.message };
       }
@@ -1022,7 +1191,12 @@ function createAppCore({ send, notify, minuteMs = 60 * 1000 }) {
     return file;
   }
 
-  return { handlers, launchServer, buildModsZip, backupFilePath };
+  /** Ruta de un modpack ya creado (para guardarlo o descargarlo). */
+  function modpackFilePath(id, fileName) {
+    return modpack.packFilePath(requireServer(id), fileName);
+  }
+
+  return { handlers, launchServer, buildModsZip, backupFilePath, modpackFilePath };
 }
 
 module.exports = { createAppCore, autoStopConfig };

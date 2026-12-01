@@ -253,6 +253,31 @@ ipcMain.handle('servers:downloadBackup', async (e, { id, fileName }) => {
   }
 });
 
+ipcMain.handle('modpack:save', async (e, { id, fileName }) => {
+  try {
+    const source = core.modpackFilePath(id, fileName);
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: 'Guardar el modpack para tus amigos',
+      defaultPath: path.join(app.getPath('desktop'), fileName),
+      filters: [{ name: 'Archivo ZIP', extensions: ['zip'] }],
+    });
+    if (save.canceled || !save.filePath) return { ok: false, canceled: true };
+    await fs.promises.copyFile(source, save.filePath);
+    return { ok: true, savedTo: save.filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('modpack:showInFolder', (e, { id, fileName }) => {
+  try {
+    shell.showItemInFolder(core.modpackFilePath(id, fileName));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle('mods:exportZip', async (e, { serverId, results }) => {
   try {
     const server = store.getServer(serverId);

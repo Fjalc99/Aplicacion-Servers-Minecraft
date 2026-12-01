@@ -121,3 +121,43 @@ test('reglas del mundo: se apunta el valor de antes y el nuevo', async () => {
 test('un id de servidor raro no puede escribir fuera de la carpeta del historial', () => {
   assert.throws(() => changelog.list({ id: '../../x', dir: tmpDir() }), /no válido/);
 });
+
+test('también vigila el Minecraft del admin y lo marca aparte; en Discord sale como instrucciones', async () => {
+  const server = await makeServer();
+  const instance = path.join(tmpDir(), 'Los Mineros (CurseForge)');
+  const cmods = path.join(instance, 'mods');
+  fs.mkdirSync(cmods, { recursive: true });
+  await jar(cmods, 'create.jar', 'create', 'Create', '6.0.4');
+  await jar(cmods, 'embeddium.jar', 'embeddium', 'Embeddium', '1.0');
+  changelog.list(server);
+
+  assert.throws(() => changelog.setClientDir(server, path.join(server.dir, 'mods')), /propio servidor/);
+  changelog.setClientDir(server, instance); // vale la instancia o su carpeta mods
+  assert.equal(changelog.getClientDir(server), cmods);
+  let entries = changelog.list(server);
+  assert.equal(entries[0].scope, 'client');
+  assert.deepEqual(entries[0].items, [{ type: 'clientBaseline', count: 2, folder: 'Los Mineros (CurseForge)' }]);
+
+  fs.unlinkSync(path.join(cmods, 'embeddium.jar'));
+  fs.unlinkSync(path.join(cmods, 'create.jar'));
+  await jar(cmods, 'create2.jar', 'create', 'Create', '6.0.6');
+  await jar(cmods, 'xaero.jar', 'xaerominimap', "Xaero's Minimap", '24.6');
+  // y en el servidor también cambia algo
+  await jar(path.join(server.dir, 'mods'), 'waystones.jar', 'waystones', 'Waystones', '21.1.5');
+
+  entries = changelog.list(server);
+  const client = entries.find((e) => e.scope === 'client' && e.items.some((i) => i.type !== 'clientBaseline'));
+  const srv = entries.find((e) => (e.scope || 'server') === 'server' && e.source === 'detected');
+  assert.ok(client && srv, 'una entrada para cada lado');
+  assert.deepEqual(client.items.map(changelog.actionText), [
+    "➕ Instalad **Xaero's Minimap** 24.6",
+    '⬆️ Actualizad **Create** a 6.0.6',
+    '➖ Quitad **Embeddium**',
+  ]);
+  const text = changelog.discordText('Los Mineros', [srv, client]);
+  assert.match(text, /\*\*🖥️ En el servidor\*\*\n➕ Añadido: Waystones 21\.1\.5/);
+  assert.match(text, /\*\*🎮 Qué tenéis que hacer en vuestro Minecraft\*\*\n➕ Instalad \*\*Xaero's Minimap\*\* 24\.6/);
+
+  changelog.setClientDir(server, null);
+  assert.equal(changelog.getClientDir(server), null);
+});

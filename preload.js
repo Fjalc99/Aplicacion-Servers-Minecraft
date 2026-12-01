@@ -92,6 +92,12 @@ contextBridge.exposeInMainWorld('api', {
   changesDiscordText: (serverId, entryIds) => ipcRenderer.invoke('changelog:discordText', { serverId, entryIds }),
   addChangeNote: (serverId, text) => ipcRenderer.invoke('changelog:addNote', { serverId, text }),
   deleteChangeEntry: (serverId, entryId) => ipcRenderer.invoke('changelog:deleteEntry', { serverId, entryId }),
+  setChangesClientDir: (serverId, dir) => ipcRenderer.invoke('changelog:setClientDir', { serverId, dir }),
+  planModpack: (serverId, clientDir) => ipcRenderer.invoke('modpack:plan', { serverId, clientDir }),
+  buildModpack: (serverId, opts) => ipcRenderer.invoke('modpack:build', { serverId, ...opts }),
+  lastModpack: (serverId) => ipcRenderer.invoke('modpack:last', serverId),
+  saveModpack: (id, fileName) => ipcRenderer.invoke('modpack:save', { id, fileName }),
+  showModpackInFolder: (id, fileName) => ipcRenderer.invoke('modpack:showInFolder', { id, fileName }),
 
   // Catálogo
   listVanillaVersions: () => ipcRenderer.invoke('catalog:vanillaVersions'),
@@ -107,6 +113,11 @@ contextBridge.exposeInMainWorld('api', {
   // Mods
   pickModsFolder: () => ipcRenderer.invoke('mods:pickFolder'),
   getCurseForge: () => ipcRenderer.invoke('app:getCurseForge'),
+  getDiscord: () => ipcRenderer.invoke('app:getDiscord'),
+  setDiscord: (opts) => ipcRenderer.invoke('app:setDiscord', opts),
+  removeDiscord: () => ipcRenderer.invoke('app:removeDiscord'),
+  testDiscord: () => ipcRenderer.invoke('app:testDiscord'),
+  sendChangesToDiscord: (serverId, entryIds) => ipcRenderer.invoke('changelog:sendDiscord', { serverId, entryIds }),
   setCurseForge: (apiKey) => ipcRenderer.invoke('app:setCurseForge', apiKey),
   removeCurseForge: () => ipcRenderer.invoke('app:removeCurseForge'),
   analyzeMods: (folder, serverId) => ipcRenderer.invoke('mods:analyze', { folder, serverId }),

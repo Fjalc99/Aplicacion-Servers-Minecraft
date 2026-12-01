@@ -397,6 +397,18 @@ function createWebServer() {
       }
     },
 
+    'modpack:save': ({ id, fileName }, ctx) => {
+      try {
+        const filePath = core.modpackFilePath(id, fileName);
+        for (const [old, entry] of backupDownloads) if (entry.expiresAt < Date.now()) backupDownloads.delete(old);
+        const token = crypto.randomBytes(24).toString('hex');
+        backupDownloads.set(token, { username: ctx.user.username, filePath, fileName, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return { ok: true, downloadUrl: `/downloads/backup/${token}` };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
     'mods:exportZip': async ({ serverId, results }, ctx) => {
       try {
         const server = store.getServer(serverId);

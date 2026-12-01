@@ -17,6 +17,7 @@ body[data-role="amigo"] .loader-card[data-mode="import"],
 body[data-role="amigo"] .field:has(#wPickWorld),
 body[data-role="amigo"] .field:has(#wPort), /* el puerto se asigna solo */
 body[data-role="amigo"] #homeEditAddress, /* la dirección pública la decide el admin */
+body[data-role="amigo"] #changesClientBox, /* lee carpetas del PC del admin */
 body[data-role="amigo"] #settingsBtn {
   display: none !important;
 }
